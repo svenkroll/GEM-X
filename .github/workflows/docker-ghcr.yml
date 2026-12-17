@@ -1,0 +1,94 @@
+# Baut vast/Dockerfile und schiebt das Image nach ghcr.io/<owner>/gem-x.
+# Start: Actions-Tab > "vast.ai image (GHCR)" > Run workflow, oder Push auf main,
+# der einen der Pfade unten aendert.
+
+name: vast.ai image (GHCR)
+
+on:
+  workflow_dispatch:
+    inputs:
+      torch_version:
+        description: PyTorch-Version
+        default: "2.10.0"
+      torch_index:
+        description: PyTorch-Wheel-Index (CUDA-Variante)
+        default: "https://download.pytorch.org/whl/cu128"
+      gem_extras:
+        description: GEM-Extras
+        default: "video,hand,render"
+  push:
+    branches: [main]
+    paths:
+      - vast/Dockerfile
+      - vast/Dockerfile.dockerignore
+      - vast/remote/**
+      - gem/**
+      - docs/configs/**
+      - setup.cfg
+      - setup.py
+      - pyproject.toml
+      - .github/workflows/docker-ghcr.yml
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-ghcr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Platz auf dem Runner schaffen
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - name: Image-Name in Kleinbuchstaben
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/gem-x" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.name.outputs.image }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=short
+          labels: |
+            org.opencontainers.image.title=GEM-X vast.ai runtime
+            org.opencontainers.image.description=NVlabs GEM-X inference runtime without model weights
+            org.opencontainers.image.licenses=Apache-2.0
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: vast/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            TORCH_VERSION=${{ inputs.torch_version || '2.10.0' }}
+            TORCH_INDEX=${{ inputs.torch_index || 'https://download.pytorch.org/whl/cu128' }}
+            GEM_EXTRAS=${{ inputs.gem_extras || 'video,hand,render' }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Ergebnis
+        run: |
+          echo "Image: ${{ steps.name.outputs.image }}:latest" >> "$GITHUB_STEP_SUMMARY"
+          echo "Sichtbarkeit einmalig pruefen: GitHub > Profil > Packages > gem-x > Package settings > Change visibility > Public" >> "$GITHUB_STEP_SUMMARY"

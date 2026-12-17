@@ -1,0 +1,17 @@
+# Gilt nur fuer vast/Dockerfile (BuildKit: <Dockerfile>.dockerignore).
+**
+!pyproject.toml
+!setup.py
+!setup.cfg
+!README.md
+!LICENSE
+!ATTRIBUTIONS.md
+!LICENSES/
+!LICENSES/**
+!gem/
+!gem/**
+!docs/configs/
+!docs/configs/**
+!vast/remote/
+!vast/remote/**
+**/__pycache__
