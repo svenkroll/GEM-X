@@ -24,8 +24,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libglib2.0-0 libgomp1 ffmpeg \
         libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri \
         ca-certificates curl unzip rsync procps \
-        openssh-server openssh-client \
+        openssh-server openssh-client tmux \
     && rm -rf /var/lib/apt/lists/*
+
+# vast.ai haengt im SSH-Modus jede Sitzung an tmux. Abschalten, damit
+# Skript-Kommandos (ssh host befehl) direkt laufen. tmux bleibt fuer Handarbeit.
+RUN touch /root/.no_auto_tmux
 
 RUN python -m pip install --upgrade pip \
     && python -m pip install "torch==${TORCH_VERSION}" --index-url "${TORCH_INDEX}"

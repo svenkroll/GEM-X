@@ -19,7 +19,7 @@ for o in (d.get('offers', []) if isinstance(d, dict) else d):
     print('   %-10s %-14s %5.0f GB VRAM  %.3f \$/h  %s' % (o['id'], o.get('gpu_name'), o.get('gpu_ram',0)/1024, o.get('dph_total',0), o.get('geolocation','')))"
 info "Nehme Angebot $OFFER_ID"
 
-CREATED="$(vastai create instance "$OFFER_ID" --image "$IMAGE" --disk "$DISK_GB" --ssh --direct --label gemx --raw)"
+CREATED="$(vastai create instance "$OFFER_ID" --image "$IMAGE" --disk "$DISK_GB" --ssh --direct --onstart-cmd 'touch /root/.no_auto_tmux' --label gemx --raw)"
 ID="$(printf '%s' "$CREATED" | json "d.get('new_contract','')")"
 [ -n "$ID" ] || die "Instanz nicht erstellt: $CREATED"
 echo "$ID" > "$STATE/instance_id"
