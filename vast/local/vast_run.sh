@@ -26,7 +26,7 @@ scp "${SCP_OPTS[@]}" "$VIDEO" "root@$SSH_HOST:/workspace/job/in/input_video"
 
 info "Starte Lauf (Start ${START}s, Dauer ${DUR:-bis Ende, max. 60}s)"
 # Im Hintergrund auf der Instanz, damit ein SSH-Abbruch den Lauf nicht beendet.
-rsh "cd /workspace/job && HANDS='${HANDS:-auto}' CAMERA_MODE='${CAMERA_MODE:-static}' RENDER='${RENDER:-1}' \
+rsh "cd /workspace/job && HANDS='${HANDS:-auto}' DETECTOR='${DETECTOR:-auto}' CAMERA_MODE='${CAMERA_MODE:-static}' RENDER='${RENDER:-1}' \
   RENDER_WIDTH='${RENDER_WIDTH:-960}' SMOOTH_HAND='${SMOOTH_HAND:-1}' \
   nohup /opt/gemx/run_clip.sh /workspace/job/in/input_video '$START' '$DUR' > /workspace/job/out/job.log 2>&1 < /dev/null &"
 

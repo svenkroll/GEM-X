@@ -1,3 +1,4 @@
 local/config.env
 local/.state/
 runs/
+local/*.csv

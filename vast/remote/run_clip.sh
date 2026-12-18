@@ -4,6 +4,7 @@
 # Aufruf: run_clip.sh VIDEO [START_SEK] [DAUER_SEK]
 # Umgebung (alle optional):
 #   HANDS=auto|1|0        Haende mitrechnen (auto: nur wenn Gewichte ladbar)   Standard auto
+#   DETECTOR=auto|cuda|cpu  Personen-/Hand-Detektor (auto: GPU, sonst CPU)     Standard auto
 #   CAMERA_MODE=static|background|vipe|provided                              Standard static
 #   RENDER=1|0            Kontrollvideos (CPU-Renderer, kostet Minuten)       Standard 1
 #   RENDER_WIDTH=960      Breite der Kontrollvideos
@@ -25,6 +26,7 @@ VIDEO="${1:?Aufruf: run_clip.sh VIDEO [START] [DAUER]}"
 START="${2:-0}"
 DUR="${3:-}"
 HANDS="${HANDS:-auto}"
+DETECTOR="${DETECTOR:-auto}"
 CAMERA_MODE="${CAMERA_MODE:-static}"
 RENDER="${RENDER:-1}"
 RENDER_WIDTH="${RENDER_WIDTH:-960}"
@@ -65,6 +67,46 @@ if [ "$HANDS" != "0" ]; then
   fi
 fi
 
+step "Detektor (ONNX Runtime)"
+# Auf der CPU braucht der Personen-Detektor viele Minuten pro Clip. Hier wird
+# probiert, ob ONNX Runtime das Modell wirklich auf die GPU legen kann.
+DET_DEVICE=cpu
+if [ "$DETECTOR" != "cpu" ]; then
+  if python - "$W/yolox_humanart.onnx" <<'PY'
+import sys
+import torch  # zuerst: laedt die CUDA-Bibliotheken aus den PyTorch-Paketen
+import onnxruntime as ort
+
+if "CUDAExecutionProvider" not in ort.get_available_providers():
+    sys.exit(f"onnxruntime {ort.__version__} hat keinen CUDAExecutionProvider (CPU-Paket installiert?)")
+session = ort.InferenceSession(
+    sys.argv[1], providers=[("CUDAExecutionProvider", {"device_id": 0}), "CPUExecutionProvider"]
+)
+if "CUDAExecutionProvider" not in session.get_providers():
+    sys.exit(f"onnxruntime {ort.__version__}: CUDA-Provider nicht aktiv (CUDA-/cuDNN-Bibliotheken nicht gefunden?)")
+print("onnxruntime", ort.__version__, "Detektor laeuft auf der GPU")
+PY
+  then
+    DET_DEVICE=cuda
+  elif [ "$DETECTOR" = "cuda" ]; then
+    fail "Detektor laeuft nicht auf der GPU (DETECTOR=cuda verlangt es)"
+  else
+    echo "[run] WARNUNG: Detektor laeuft nicht auf der GPU, rechne ihn auf der CPU (langsam)."
+  fi
+fi
+echo "[run] Detektor: $DET_DEVICE"
+# motion-video nimmt das Geraet des Detektors aus der Konfiguration. Kopie im selben
+# Ordner, weil die Pfade darin relativ zur Datei gelten.
+CFG="$W/body_video_native77_run.yaml"
+python - "$W/body_video_native77.yaml" "$CFG" "$DET_DEVICE" <<'PY' || fail "Konfiguration nicht schreibbar"
+import sys
+from omegaconf import OmegaConf
+
+config = OmegaConf.load(sys.argv[1])
+config.detector.device = sys.argv[3]
+OmegaConf.save(config, sys.argv[2])
+PY
+
 step "Ausschnitt auf 30 fps normalisieren"
 SRC_DUR=$(ffprobe -v error -show_entries format=duration -of default=nk=1:nw=1 "$VIDEO")
 DUR=$(python - "$SRC_DUR" "$START" "${DUR:-}" <<'PY'
@@ -87,7 +129,7 @@ step "Koerper (Body Motion native77, Kamera: $CAMERA_MODE)"
 TB=$(date +%s)
 cd "$GEMX_HOME" || fail "Arbeitsordner fehlt"
 gem-infer motion-video --task body --input "$CLIP" \
-  --config "$W/body_video_native77.yaml" \
+  --config "$CFG" \
   --start 0 --duration "$DUR" --camera-mode "$CAMERA_MODE" \
   --device cuda --postprocess --soma-assets "$S" \
   --output "$OUT/motion.pt" || fail "motion-video fehlgeschlagen"
@@ -99,7 +141,7 @@ if [ "$HANDS" = "1" ]; then
   TH=$(date +%s)
   SMOOTH_FLAG="--smooth-hand"; [ "$SMOOTH_HAND" = "1" ] || SMOOTH_FLAG="--no-smooth-hand"
   if gem-infer pose-video --task hand --input "$CLIP" \
-      --hand-detector "$W/hand_detector.onnx" --detector-device cpu \
+      --hand-detector "$W/hand_detector.onnx" --detector-device "$DET_DEVICE" \
       --hand-view exo $SMOOTH_FLAG \
       --checkpoint "$W/egohand_s060000.ckpt" --soma-assets "$S" \
       --device cuda --output "$OUT/hands.pt"; then
@@ -126,9 +168,9 @@ if [ "$RENDER" = "1" ]; then
 fi
 
 kill $VRAM_PID 2>/dev/null
-python - "$OUT" "$START" "$DUR" "$FRAMES" "$BODY_S" "$HAND_S" "$HANDS" "$CAMERA_MODE" "$(( $(date +%s) - T0 ))" <<'PY'
+python - "$OUT" "$START" "$DUR" "$FRAMES" "$BODY_S" "$HAND_S" "$HANDS" "$CAMERA_MODE" "$(( $(date +%s) - T0 ))" "$DET_DEVICE" <<'PY'
 import json, subprocess, sys
-out, start, dur, frames, body_s, hand_s, hands, cam, total = sys.argv[1:]
+out, start, dur, frames, body_s, hand_s, hands, cam, total, detector = sys.argv[1:]
 try:
     vram = max(int(x) for x in open(f"{out}/vram.log").read().split() if x.isdigit())
 except Exception:
@@ -137,7 +179,7 @@ gpu = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=c
                      capture_output=True, text=True).stdout.strip()
 json.dump({
     "source_start_s": float(start), "duration_s": float(dur), "frames_30fps": int(frames),
-    "camera_mode": cam, "hands": hands == "1",
+    "camera_mode": cam, "hands": hands == "1", "detector_device": detector,
     "seconds_body": int(body_s), "seconds_hands": int(hand_s), "seconds_total": int(total),
     "gpu": gpu, "vram_peak_mib": vram,
 }, open(f"{out}/job.json", "w"), indent=2)

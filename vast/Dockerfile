@@ -47,6 +47,22 @@ RUN set -eu; \
     python -m pip install "${package}" "huggingface_hub[cli]"; \
     python -c "import torch, gem; print('torch', torch.__version__, 'cuda build', torch.version.cuda)"
 
+# Personen- und Hand-Detektor (ONNX) auf der GPU: GEM-X installiert nur das CPU-Paket
+# onnxruntime. Hier gegen onnxruntime-gpu tauschen (PyPI-Build fuer CUDA 12 und cuDNN 9,
+# passend zum cu128-PyTorch). Die CUDA-Bibliotheken liegen in den nvidia-*-Paketen von
+# PyTorch; ldconfig macht sie systemweit auffindbar. Ob die GPU wirklich greift, prueft
+# run_clip.sh auf der Instanz und faellt sonst auf die CPU zurueck.
+ARG ORT_GPU_SPEC="onnxruntime-gpu>=1.20,<1.23"
+RUN set -eu; \
+    python -m pip uninstall -y onnxruntime; \
+    python -m pip install "${ORT_GPU_SPEC}"; \
+    site="$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")"; \
+    ls -d "${site}"/nvidia/*/lib > /etc/ld.so.conf.d/nvidia-pip.conf 2>/dev/null \
+        || echo "WARNUNG: keine nvidia/*/lib-Ordner gefunden"; \
+    cat /etc/ld.so.conf.d/nvidia-pip.conf; \
+    ldconfig; \
+    python -c "import torch, onnxruntime as ort; p = ort.get_available_providers(); print('onnxruntime', ort.__version__, p); assert 'CUDAExecutionProvider' in p"
+
 COPY vast/remote/ /opt/gemx/
 RUN chmod +x /opt/gemx/*.sh
 
